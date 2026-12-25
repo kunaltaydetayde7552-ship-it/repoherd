@@ -27,6 +27,46 @@ interface PullRequestPage {
   };
 }
 
+interface Actor {
+  login: string;
+  __typename: string;
+}
+
+interface WriterReview {
+  author: Actor | null;
+  state: string;
+  submittedAt: string | null;
+  commit: { oid: string } | null;
+}
+
+export interface ReviewState {
+  author: string;
+  head: string;
+  forcePushedAt?: string;
+  opinions: WriterReview[];
+}
+
+interface ReviewPage {
+  repository: {
+    pullRequest: {
+      state: string;
+      isDraft: boolean;
+      author: Actor | null;
+      headRefOid: string;
+      timelineItems: { nodes: { createdAt: string }[] };
+      latestOpinionatedReviews: {
+        nodes: WriterReview[];
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      };
+    } | null;
+  };
+}
+
+export interface PullActivity {
+  user: { login: string; type: string } | null;
+  at: string | undefined;
+}
+
 export interface IssueState {
   state: "open" | "closed";
   isPullRequest: boolean;
@@ -39,6 +79,8 @@ export interface Reader {
   defaultBranch(): Promise<string>;
   readFile(path: string, ref: string): Promise<string | null>;
   openPullRequests(): Promise<PullRequestState[]>;
+  reviewState(pr: number): Promise<ReviewState | null>;
+  pullActivity(pr: number): Promise<PullActivity[]>;
   /** Fresh state, not the event payload: another run may have changed it since the event fired. */
   issue(issue: number): Promise<IssueState>;
   /** Numbers of open issues (not PRs) in this repo assigned to `login`. */
@@ -103,6 +145,55 @@ export class OctokitGitHub implements Reader, Writer {
       after = page.endCursor;
     } while (after);
     return pulls;
+  }
+
+  async reviewState(pr: number): Promise<ReviewState | null> {
+    let after: string | null = null;
+    let snapshot: ReviewState | null = null;
+    do {
+      const data: ReviewPage = await this.octokit.graphql<ReviewPage>(
+        `query($owner: String!, $repo: String!, $pr: Int!, $after: String) {
+          repository(owner: $owner, name: $repo) {
+            pullRequest(number: $pr) {
+              state isDraft headRefOid author { login __typename }
+              timelineItems(last: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+                nodes { ... on HeadRefForcePushedEvent { createdAt } }
+              }
+              latestOpinionatedReviews(first: 100, after: $after, writersOnly: true) {
+                nodes { author { login __typename } state submittedAt commit { oid } }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+        }`,
+        { ...this.r, pr, after },
+      );
+      const pull: ReviewPage["repository"]["pullRequest"] = data.repository.pullRequest;
+      if (!pull || pull.state !== "OPEN" || pull.isDraft || pull.author?.__typename !== "User" || !pull.headRefOid)
+        return null;
+      const forcePushedAt = pull.timelineItems.nodes[0]?.createdAt;
+      if (snapshot && (snapshot.head !== pull.headRefOid || snapshot.forcePushedAt !== forcePushedAt)) return null;
+      snapshot ??= { author: pull.author.login, head: pull.headRefOid, forcePushedAt, opinions: [] };
+      const { nodes, pageInfo } = pull.latestOpinionatedReviews;
+      snapshot.opinions.push(...nodes);
+      if (!pageInfo.hasNextPage) break;
+      if (!pageInfo.endCursor || pageInfo.endCursor === after) throw new Error(messages.missingPullCursor);
+      after = pageInfo.endCursor;
+    } while (after);
+    return snapshot;
+  }
+
+  async pullActivity(pr: number): Promise<PullActivity[]> {
+    const { issues, pulls } = this.octokit.rest;
+    const params = { ...this.r, pull_number: pr, per_page: 100 };
+    const comments = await this.octokit.paginate(issues.listComments, { ...this.r, issue_number: pr, per_page: 100 });
+    const inline = await this.octokit.paginate(pulls.listReviewComments, params);
+    const reviews = await this.octokit.paginate(pulls.listReviews, params);
+    return [
+      ...comments.map((c) => ({ user: c.user, at: c.created_at })),
+      ...inline.map((c) => ({ user: c.user, at: c.created_at })),
+      ...reviews.filter((r) => r.state !== "PENDING").map((r) => ({ user: r.user, at: r.submitted_at })),
+    ];
   }
 
   /** File text at `ref`, or null if it does not exist. */

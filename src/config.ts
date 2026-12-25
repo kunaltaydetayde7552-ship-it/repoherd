@@ -27,6 +27,11 @@ const ConflictsSchema = z.strictObject({
   enabled: z.boolean().default(false),
 });
 
+const StalePrsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  remind_after_days: z.number().int().positive().default(14),
+});
+
 const ConfigSchema = z.strictObject({
   // shadow = only report what would happen. The safe default until a maintainer opts in.
   mode: z.enum(["off", "shadow", "active"]).default("shadow"),
@@ -34,6 +39,7 @@ const ConfigSchema = z.strictObject({
   checks: ChecksSchema.prefault({}),
   pr_size: PrSizeSchema.prefault({}),
   conflicts: ConflictsSchema.prefault({}),
+  stale_prs: StalePrsSchema.prefault({}),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

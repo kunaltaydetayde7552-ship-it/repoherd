@@ -65,3 +65,17 @@ concurrency:
 This example scans open pull requests hourly, skipping drafts and bots. RepoHerd reads mergeability in batches of 50. If GitHub is still checking a pull request, RepoHerd leaves its labels alone until the next scan.
 
 In active mode a conflict gets the `needs-rebase` label and one comment with rebase commands for the actual base branch. RepoHerd checks its previous comments on conflicting pull requests before posting. It removes the label when the conflict clears and can add it again later without repeating the comment. Shadow mode only reports these actions. The standard workflow permissions are sufficient.
+
+## Quiet pull requests: `stale_prs`
+
+Use the [schedule and concurrency group above](#merge-conflicts-conflicts) on the default branch. You can leave conflict checks disabled. Start in shadow mode to see which existing PRs would get a reminder.
+
+```yaml
+stale_prs:
+  enabled: true # default false
+  remind_after_days: 14 # positive whole days
+```
+
+On each scan, RepoHerd looks for outstanding changes requested by someone with write access on the current PR head. It skips drafts and bots. A conflict alone never triggers a reminder. A dismissal or a later approval from the same reviewer clears that request.
+
+After the configured number of quiet days, RepoHerd adds `stale` and posts one reminder per PR. New human comments and reviews reset the quiet period and clear the label on the next scan. Bot activity does not reset it. If the author pushes or replies (including inline), the PR is back with the reviewers until someone requests changes again. RepoHerd never closes the PR.

@@ -80,3 +80,81 @@ describe("OctokitGitHub", () => {
     await expect(github({ graphql }).openPullRequests()).rejects.toThrow(/cursor/);
   });
 });
+
+describe("stale PR reads", () => {
+  const writer = {
+    author: { __typename: "User", login: "bob" },
+    state: "CHANGES_REQUESTED",
+    submittedAt: "2026-01-01T00:00:00Z",
+    commit: { oid: "abc" },
+  };
+  const page = (after: string | null, head = "abc") => ({
+    repository: {
+      pullRequest: {
+        state: "OPEN",
+        isDraft: false,
+        headRefOid: head,
+        author: { __typename: "User", login: "alice" },
+        timelineItems: { nodes: [{ createdAt: "2025-12-01T00:00:00Z" }] },
+        latestOpinionatedReviews: {
+          nodes: after ? [] : [writer],
+          pageInfo: { hasNextPage: !!after, endCursor: after },
+        },
+      },
+    },
+  });
+
+  it("uses only writers' latest opinions across pages and reads the head and last force push", async () => {
+    const graphql = vi.fn().mockResolvedValueOnce(page("next")).mockResolvedValueOnce(page(null));
+    expect(await github({ graphql }).reviewState(48)).toEqual({
+      author: "alice",
+      head: "abc",
+      forcePushedAt: "2025-12-01T00:00:00Z",
+      opinions: [writer],
+    });
+    expect(graphql).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/latestOpinionatedReviews\([^)]*writersOnly: true/),
+      { owner: "o", repo: "r", pr: 48, after: null },
+    );
+    expect(graphql).toHaveBeenNthCalledWith(2, expect.stringContaining("HEAD_REF_FORCE_PUSHED_EVENT"), {
+      owner: "o",
+      repo: "r",
+      pr: 48,
+      after: "next",
+    });
+  });
+
+  it("ignores a PR changing under pagination and never uses a partial review list", async () => {
+    const graphql = vi.fn().mockResolvedValueOnce(page("next")).mockResolvedValueOnce(page(null, "updated"));
+    expect(await github({ graphql }).reviewState(48)).toBeNull();
+    graphql.mockResolvedValueOnce(page("next")).mockRejectedValueOnce(new Error("page failed"));
+    await expect(github({ graphql }).reviewState(48)).rejects.toThrow("page failed");
+    graphql.mockResolvedValue(page("stuck"));
+    await expect(github({ graphql }).reviewState(48)).rejects.toThrow(/cursor/);
+  });
+
+  it("includes inline replies, conversation and submitted reviews but excludes pending reviews", async () => {
+    const user = { type: "User", login: "alice" };
+    const rest = { issues: { listComments: vi.fn() }, pulls: { listReviewComments: vi.fn(), listReviews: vi.fn() } };
+    const paginate = vi
+      .fn()
+      .mockResolvedValueOnce([{ user, created_at: "conversation" }])
+      .mockResolvedValueOnce([{ user, created_at: "inline" }])
+      .mockResolvedValueOnce([
+        { user, state: "COMMENTED", submitted_at: "review" },
+        { user, state: "PENDING" },
+      ]);
+    expect(await github({ rest, paginate }).pullActivity(48)).toEqual([
+      { user, at: "conversation" },
+      { user, at: "inline" },
+      { user, at: "review" },
+    ]);
+    expect(paginate).toHaveBeenCalledWith(rest.pulls.listReviewComments, {
+      owner: "o",
+      repo: "r",
+      pull_number: 48,
+      per_page: 100,
+    });
+  });
+});

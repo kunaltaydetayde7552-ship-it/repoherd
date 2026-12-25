@@ -6,6 +6,8 @@ const list = (nums: number[]) => nums.map((n) => `#${n}`).join(", ");
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 export const messages = {
+  stalePr:
+    "A maintainer requested changes on this pull request. When you have a chance, please push an update or leave a comment if you need help. Thanks!",
   missingDefaultBranch: "GitHub did not return the repository's default branch.",
   missingPullCursor: "GitHub did not return a new cursor for the next page of pull requests.",
   conflict: (repositoryUrl: string, baseRefName: string) =>

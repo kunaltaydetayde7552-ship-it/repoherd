@@ -10,8 +10,17 @@ describe("parseConfig", () => {
       checks: { enabled: true, skip_maintainers: true, linked_issue: { enabled: true } },
       pr_size: { enabled: false },
       conflicts: { enabled: false },
+      stale_prs: { enabled: false, remind_after_days: 14 },
     });
     expect(parseConfig("")).toEqual(parseConfig(null));
+  });
+
+  it("accepts only positive whole days for stale PRs", () => {
+    expect(parseConfig("stale_prs:\n  enabled: true").stale_prs.remind_after_days).toBe(14);
+    for (const days of ["0", "-1", "1.5", "tomorrow"]) {
+      expect(() => parseConfig("stale_prs:\n  remind_after_days: " + days)).toThrow(/stale_prs\.remind_after_days/);
+    }
+    expect(() => parseConfig("stale_prs:\n  enabled: yes")).toThrow(/stale_prs\.enabled/);
   });
 
   it("fills defaults inside a partial block", () => {
