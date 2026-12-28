@@ -134,6 +134,21 @@ describe("stale PR reads", () => {
     await expect(github({ graphql }).reviewState(48)).rejects.toThrow(/cursor/);
   });
 
+  it("reads the latest application of the requested label", async () => {
+    const listEvents = vi.fn();
+    const paginate = vi.fn().mockResolvedValue([
+      { event: "labeled", label: { name: "Stale" }, created_at: "2026-01-02T00:00:00Z" },
+      { event: "labeled", label: { name: "stale" }, created_at: "2026-01-01T00:00:00Z" },
+      { event: "labeled", label: { name: "other" }, created_at: "2026-01-03T00:00:00Z" },
+      { event: "unlabeled", label: { name: "stale" }, created_at: "2026-01-04T00:00:00Z" },
+    ]);
+    const reader = github({ rest: { issues: { listEvents } }, paginate });
+
+    expect(await reader.lastLabelAppliedAt(48, "stale")).toBe(Date.parse("2026-01-02T00:00:00Z"));
+    expect(paginate).toHaveBeenCalledWith(listEvents, { owner: "o", repo: "r", issue_number: 48, per_page: 100 });
+    expect(await reader.lastLabelAppliedAt(48, "missing")).toBeNull();
+  });
+
   it("includes inline replies, conversation and submitted reviews but excludes pending reviews", async () => {
     const user = { type: "User", login: "alice" };
     const rest = { issues: { listComments: vi.fn() }, pulls: { listReviewComments: vi.fn(), listReviews: vi.fn() } };

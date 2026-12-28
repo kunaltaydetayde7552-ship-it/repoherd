@@ -24,21 +24,28 @@ function waitingSince(pr: ReviewState): number | null {
   return latest;
 }
 
-async function needsReminder(issue: number, cutoff: number, reader: Reader): Promise<boolean | null> {
+async function needsReminder(issue: number, cutoff: number, reader: Reader, labeled: boolean): Promise<boolean | null> {
   const pr = await reader.reviewState(issue);
   if (!pr || !pr.author) return null;
   const requested = waitingSince(pr);
   if (requested === null || requested > cutoff) return false;
 
-  // Read discussion only for requests old enough to qualify. A response from
-  // the author hands the PR back to reviewers, even after another quiet period.
+  const labeledAt = labeled ? await reader.lastLabelAppliedAt(issue, label) : null;
+  const author = pr.author.toLowerCase();
+  let uncertain = false;
   for (const { user, at } of await reader.pullActivity(issue)) {
     if (user?.type === "Bot") continue;
-    if (!user?.login || !at || !Number.isFinite(Date.parse(at))) return null;
-    const time = Date.parse(at);
-    if (time > cutoff || (time >= requested && user.login.toLowerCase() === pr.author.toLowerCase())) return false;
+    const time = Date.parse(at ?? "");
+    if (!user?.login || !Number.isFinite(time)) {
+      uncertain = true;
+      continue;
+    }
+    const isAuthor = user.login.toLowerCase() === author;
+    if (time > cutoff || (isAuthor && time >= requested)) return false;
+    // A delayed scan can miss the quiet period after activity on a labeled PR.
+    if (!isAuthor && user.type === "User" && labeledAt !== null && time > labeledAt) return false;
   }
-  return true;
+  return uncertain ? null : true;
 }
 
 export async function runStalePrs(
@@ -53,9 +60,9 @@ export async function runStalePrs(
   for (const pr of await reader.openPullRequests()) {
     if (pr.isDraft || pr.authorIsBot) continue;
     const issue = pr.number;
-    const stale = await needsReminder(issue, cutoff, reader);
-    if (stale === null) continue;
     const labeled = pr.labels.some((name) => name.toLowerCase() === label);
+    const stale = await needsReminder(issue, cutoff, reader, labeled);
+    if (stale === null) continue;
     if (stale !== labeled) actions.push({ type: stale ? "addLabel" : "removeLabel", issue, label });
     if (stale && (await reader.findBotComment(issue, marker)) === null) {
       actions.push({ type: "comment", issue, body: `${messages.stalePr}\n\n${marker}` });

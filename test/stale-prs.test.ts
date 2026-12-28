@@ -105,6 +105,38 @@ describe("runStalePrs", () => {
     expect(await runStalePrs(schedule, on, fixture(pr, waiting, [bot]), now)).toEqual([add, comment]);
   });
 
+  it("clears stale after a maintainer comment even when the next scan misses the quiet period", async () => {
+    const config = parseConfig("stale_prs:\n  enabled: true\n  remind_after_days: 1");
+    const labeledAt = Date.parse("2026-01-01T12:00:00Z");
+    const scannedAt = Date.parse("2026-01-03T12:00:00Z");
+    const request = { ...requested, submittedAt: "2025-12-31T12:00:00Z" };
+    const activity = { user: { type: "User", login: "maintainer" }, at: "2026-01-02T06:00:00Z" };
+    const reader = {
+      ...fixture(labeled, { ...waiting, opinions: [request] }, [activity]),
+      lastLabelAppliedAt: vi.fn(async () => labeledAt),
+      findBotComment: async () => 100,
+    };
+
+    expect(await runStalePrs(schedule, config, reader, scannedAt)).toEqual([remove]);
+    expect(reader.lastLabelAppliedAt).toHaveBeenCalledWith(48, "stale");
+    expect(
+      await runStalePrs(
+        schedule,
+        config,
+        { ...reader, lastLabelAppliedAt: async () => Date.parse("2026-01-02T08:00:00Z") },
+        scannedAt,
+      ),
+    ).toEqual([]);
+    expect(
+      await runStalePrs(
+        schedule,
+        config,
+        { ...reader, pullActivity: async () => [{ ...activity, user: { type: "Bot", login: "github-actions" } }] },
+        scannedAt,
+      ),
+    ).toEqual([]);
+  });
+
   it("never reminds twice and retries only the missing action", async () => {
     const findBotComment = vi.fn(async () => 100);
     expect(await runStalePrs(schedule, on, { ...fixture(labeled), findBotComment }, now)).toEqual([]);

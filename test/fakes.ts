@@ -12,6 +12,7 @@ export function fakeReader(overrides: Partial<Reader> = {}): Reader {
     openPullRequests: async () => [],
     reviewState: async () => null,
     pullActivity: async () => [],
+    lastLabelAppliedAt: async () => null,
     issue: async () => openIssue,
     openIssuesAssignedTo: async () => [],
     linkedIssues: async () => [],

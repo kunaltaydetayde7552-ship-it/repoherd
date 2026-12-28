@@ -78,4 +78,4 @@ stale_prs:
 
 On each scan, RepoHerd looks for outstanding changes requested by someone with write access on the current PR head. It skips drafts and bots. A conflict alone never triggers a reminder. A dismissal or a later approval from the same reviewer clears that request.
 
-After the configured number of quiet days, RepoHerd adds `stale` and posts one reminder per PR. New human comments and reviews reset the quiet period and clear the label on the next scan. Bot activity does not reset it. If the author pushes or replies (including inline), the PR is back with the reviewers until someone requests changes again. RepoHerd never closes the PR.
+After the configured number of quiet days, RepoHerd adds `stale` and posts one reminder per PR. New human comments and reviews reset the quiet period. If they happen after RepoHerd adds the label, the next scan clears it even if another quiet period has already passed. Bot activity does not reset it. If the author pushes or replies (including inline), the PR is back with the reviewers until someone requests changes again. RepoHerd never closes the PR.

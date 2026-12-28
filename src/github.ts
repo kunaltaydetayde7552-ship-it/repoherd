@@ -81,6 +81,8 @@ export interface Reader {
   openPullRequests(): Promise<PullRequestState[]>;
   reviewState(pr: number): Promise<ReviewState | null>;
   pullActivity(pr: number): Promise<PullActivity[]>;
+  /** When this label was last applied, in milliseconds since the Unix epoch. */
+  lastLabelAppliedAt(issue: number, label: string): Promise<number | null>;
   /** Fresh state, not the event payload: another run may have changed it since the event fired. */
   issue(issue: number): Promise<IssueState>;
   /** Numbers of open issues (not PRs) in this repo assigned to `login`. */
@@ -194,6 +196,22 @@ export class OctokitGitHub implements Reader, Writer {
       ...inline.map((c) => ({ user: c.user, at: c.created_at })),
       ...reviews.filter((r) => r.state !== "PENDING").map((r) => ({ user: r.user, at: r.submitted_at })),
     ];
+  }
+
+  async lastLabelAppliedAt(issue: number, label: string): Promise<number | null> {
+    const events = await this.octokit.paginate(this.octokit.rest.issues.listEvents, {
+      ...this.r,
+      issue_number: issue,
+      per_page: 100,
+    });
+    const name = label.toLowerCase();
+    let latest: number | null = null;
+    for (const event of events) {
+      if (event.event !== "labeled" || !("label" in event) || event.label?.name.toLowerCase() !== name) continue;
+      const at = Date.parse(event.created_at);
+      if (Number.isFinite(at)) latest = Math.max(latest ?? at, at);
+    }
+    return latest;
   }
 
   /** File text at `ref`, or null if it does not exist. */
